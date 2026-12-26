@@ -1,0 +1,170 @@
+
+trigger:
+  - master
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  pythonVersion: '3.10'
+
+  # Azure DevOps service connection name
+  azureServiceConnection: 'AzureML-ServiceConnection'
+
+  # Existing Azure resources
+  resourceGroup: 'mlops-rg'
+  workspaceName: 'mlops-diabetes-ws'
+
+  # Azure ML compute
+  computeClusterName: 'cpu-cluster'
+  computeVMSize: 'Standard_DS2_v2'
+  computeMinNodes: '0'
+  computeMaxNodes: '3'
+  computeIdleSeconds: '300'
+
+  # Training
+  experimentName: 'mlops-experiment'
+  trainingScript: 'REPLACE_WITH_ACTUAL_TRAINING_SCRIPT'
+
+  # Repository folders
+  testFolder: 'tests'
+  artifactName: 'drop'
+
+steps:
+
+# 1. Get source code
+- checkout: self
+  clean: true
+
+# 2. Configure Python
+- task: UsePythonVersion@0
+  inputs:
+    versionSpec: '$(pythonVersion)'
+    addToPath: true
+
+# 3. Install project dependencies
+- script: |
+    python -m pip install --upgrade pip
+    if [ -f requirements.txt ]; then
+      pip install -r requirements.txt
+    fi
+    pip install pytest azure-ai-ml azure-identity
+  displayName: 'Install Python dependencies'
+
+# 4. Run unit tests
+- script: |
+    mkdir -p test-results
+    python -m pytest $(testFolder) \
+      --junitxml=test-results/test-results.xml
+  displayName: 'Run unit tests'
+  continueOnError: false
+
+# 5. Publish test results
+- task: PublishTestResults@2
+  condition: succeededOrFailed()
+  inputs:
+    testResultsFormat: 'JUnit'
+    testResultsFiles: 'test-results/test-results.xml'
+    failTaskOnFailedTests: true
+
+# 6. Connect to Azure and install ML CLI extension
+- task: AzureCLI@2
+  displayName: 'Configure Azure ML CLI'
+  inputs:
+    azureSubscription: '$(azureServiceConnection)'
+    scriptType: bash
+    scriptLocation: inlineScript
+    inlineScript: |
+      az extension add --name ml --upgrade
+      az account show
+
+      az ml workspace show \
+        --name "$(workspaceName)" \
+        --resource-group "$(resourceGroup)"
+
+# 7. Create compute cluster if it does not exist
+- task: AzureCLI@2
+  displayName: 'Configure Azure ML compute'
+  inputs:
+    azureSubscription: '$(azureServiceConnection)'
+    scriptType: bash
+    scriptLocation: inlineScript
+    inlineScript: |
+      if ! az ml compute show \
+        --name "$(computeClusterName)" \
+        --resource-group "$(resourceGroup)" \
+        --workspace-name "$(workspaceName)" \
+        >/dev/null 2>&1; then
+
+        az ml compute create \
+          --name "$(computeClusterName)" \
+          --type amlcompute \
+          --size "$(computeVMSize)" \
+          --min-instances "$(computeMinNodes)" \
+          --max-instances "$(computeMaxNodes)" \
+          --idle-time-before-scale-down "$(computeIdleSeconds)" \
+          --resource-group "$(resourceGroup)" \
+          --workspace-name "$(workspaceName)"
+      fi
+
+# 8. Submit training job using Azure ML SDK v2
+- task: AzureCLI@2
+  displayName: 'Submit Azure ML training job'
+  inputs:
+    azureSubscription: '$(azureServiceConnection)'
+    scriptType: bash
+    scriptLocation: inlineScript
+    inlineScript: |
+      python - <<'PY'
+      import os
+      from azure.ai.ml import MLClient, command
+      from azure.identity import AzureCliCredential
+
+      subscription_id = os.environ["SUBSCRIPTION_ID"]
+      resource_group = os.environ["RESOURCE_GROUP"]
+      workspace_name = os.environ["WORKSPACE_NAME"]
+      compute_name = os.environ["COMPUTE_NAME"]
+      experiment_name = os.environ["EXPERIMENT_NAME"]
+      training_script = os.environ["TRAINING_SCRIPT"]
+
+      if training_script == "REPLACE_WITH_ACTUAL_TRAINING_SCRIPT":
+          raise ValueError("Set trainingScript to the actual repository training script.")
+
+      if not os.path.isfile(training_script):
+          raise FileNotFoundError(training_script)
+
+      ml_client = MLClient(
+          AzureCliCredential(),
+          subscription_id,
+          resource_group,
+          workspace_name
+      )
+
+      training_job = command(
+          code=".",
+          command=f"python {training_script}",
+          environment="azureml://registries/azureml/environments/sklearn-1.5/labels/latest",
+          compute=compute_name,
+          experiment_name=experiment_name,
+          display_name="azure-devops-training"
+      )
+
+      submitted_job = ml_client.jobs.create_or_update(training_job)
+      print(f"Submitted Azure ML job: {submitted_job.name}")
+      ml_client.jobs.stream(submitted_job.name)
+      PY
+  env:
+    SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
+    RESOURCE_GROUP: $(resourceGroup)
+    WORKSPACE_NAME: $(workspaceName)
+    COMPUTE_NAME: $(computeClusterName)
+    EXPERIMENT_NAME: $(experimentName)
+    TRAINING_SCRIPT: $(trainingScript)
+
+# 9. Publish pipeline artifacts
+- task: PublishPipelineArtifact@1
+  displayName: 'Publish build artifacts'
+  inputs:
+    targetPath: '$(Build.SourcesDirectory)'
+    artifact: 'drop'
+    publishLocation: 'pipeline'
