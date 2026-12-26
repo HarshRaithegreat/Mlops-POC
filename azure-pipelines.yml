@@ -43,11 +43,22 @@ steps:
     addToPath: true
 
 # 3. Install project dependencies
-- script: |
-    - script: |
-    chmod +x setup/install_requirements.sh
-    bash setup/install_requirements.sh
-  displayName: 'Install project dependencies'
+# 3. Install Python Requirements
+- bash: |
+    python -m pip install --upgrade pip
+
+    python -m pip install \
+      scikit-learn==1.3.2 \
+      joblib==1.3.2 \
+      scipy==1.11.4 \
+      numpy==1.26.4 \
+      pandas==2.1.4 \
+      pytest==7.4.4 \
+      pytest-cov==4.1.0 \
+      azure-ai-ml \
+      azure-identity
+  displayName: 'Install Python Requirements'
+
 
 # 4. Run unit tests
 - script: |
