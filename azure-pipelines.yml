@@ -137,9 +137,10 @@ steps:
         --output json
 
 
-# Register training data in Azure ML
+
+# 8. Register and verify training data in Azure ML
 - task: AzureCLI@2
-  displayName: 'Register Azure ML training data'
+  displayName: 'Register and verify Azure ML training data'
   inputs:
     azureSubscription: '$(azureServiceConnection)'
     scriptType: bash
@@ -147,18 +148,66 @@ steps:
     inlineScript: |
       set -e
 
-      if [ ! -f "$(Build.SourcesDirectory)/data/diabetes.csv" ]; then
-        echo "diabetes.csv not found in data directory"
+      # Define dataset details
+      DATA_PATH="$(Build.SourcesDirectory)/data"
+      DATA_NAME="$(dataName)"
+      DATA_VERSION="$(Build.BuildId)"
+
+      echo "======================================"
+      echo "Azure ML Data Registration"
+      echo "======================================"
+
+      echo "Data name: $DATA_NAME"
+      echo "Data version: $DATA_VERSION"
+      echo "Data path: $DATA_PATH"
+
+      # Validate dataset directory
+      if [ ! -d "$DATA_PATH" ]; then
+        echo "ERROR: Data directory does not exist."
         exit 1
       fi
 
+      # Validate diabetes CSV
+      if [ ! -f "$DATA_PATH/diabetes.csv" ]; then
+        echo "ERROR: diabetes.csv not found."
+        echo "Expected location: $DATA_PATH/diabetes.csv"
+        exit 1
+      fi
+
+      echo "Dataset validation successful."
+
+      # Register dataset as Azure ML URI_FOLDER data asset
+      echo "Registering data asset..."
+
       az ml data create \
-        --name "$(dataName)" \
-        --version "$(Build.BuildId)" \
+        --name "$DATA_NAME" \
+        --version "$DATA_VERSION" \
         --type uri_folder \
-        --path "$(Build.SourcesDirectory)/data" \
+        --path "$DATA_PATH" \
         --resource-group "$(resourceGroup)" \
-        --workspace-name "$(workspaceName)"
+        --workspace-name "$(workspaceName)" \
+        --output json
+
+      echo "Data asset registration completed."
+
+      # Verify registered data asset
+      echo "Verifying registered data asset..."
+
+      az ml data show \
+        --name "$DATA_NAME" \
+        --version "$DATA_VERSION" \
+        --resource-group "$(resourceGroup)" \
+        --workspace-name "$(workspaceName)" \
+        --output json
+
+      echo "======================================"
+      echo "Azure ML Data Asset Ready"
+      echo "======================================"
+
+      echo "Asset name: $DATA_NAME"
+      echo "Asset version: $DATA_VERSION"
+
+
 
       echo "Training data registered successfully."
 # 8. Submit training job using Azure ML SDK v2
