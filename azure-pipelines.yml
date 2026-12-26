@@ -92,6 +92,8 @@ steps:
         --resource-group "$(resourceGroup)"
 
 # 7. Create compute cluster if it does not exist
+
+# 7. Configure Azure ML compute
 - task: AzureCLI@2
   displayName: 'Configure Azure ML compute'
   inputs:
@@ -124,10 +126,15 @@ steps:
     scriptType: bash
     scriptLocation: inlineScript
     inlineScript: |
+      set -e
+
       export SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
 
       python - <<'PY'
       import os
+      import tempfile
+      from pathlib import Path
+
       from azure.ai.ml import MLClient, command
       from azure.ai.ml.entities import Environment
       from azure.identity import AzureCliCredential
@@ -169,15 +176,21 @@ steps:
             - joblib
       """
 
-      # Create or update Azure ML environment
-      training_environment = Environment(
-          name="diabetes-training-env",
-          version="1",
-          image="mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest",
-          conda_file=conda_dependencies
-      )
+      # Create temporary Conda YAML file
+      with tempfile.TemporaryDirectory() as temp_dir:
+          conda_file_path = Path(temp_dir) / "conda.yml"
+          conda_file_path.write_text(conda_dependencies)
 
-      ml_client.environments.create_or_update(training_environment)
+          training_environment = Environment(
+              name="diabetes-training-env",
+              version="1",
+              image="mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest",
+              conda_file=str(conda_file_path)
+          )
+
+          ml_client.environments.create_or_update(
+              training_environment
+          )
 
       print("Training environment registered successfully.")
 
@@ -205,6 +218,7 @@ steps:
     COMPUTE_NAME: $(computeClusterName)
     EXPERIMENT_NAME: $(experimentName)
     TRAINING_SCRIPT: $(trainingScript)
+
 
 # 9. Publish pipeline artifacts
 - task: PublishPipelineArtifact@1
