@@ -57,6 +57,8 @@ steps:
       pytest-cov==4.1.0 \
       azure-ai-ml \
       azure-identity
+    python -c "import azure.ai.ml; print('Azure ML SDK:', azure.ai.ml.__version__)"
+    python -c "from azure.ai.ml import Output; print('Output import successful')"
   displayName: 'Install Python Requirements'
 
 
