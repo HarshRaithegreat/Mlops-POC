@@ -118,6 +118,8 @@ steps:
           --workspace-name "$(workspaceName)"
       fi
 
+
+
 # 8. Submit training job using Azure ML SDK v2
 - task: AzureCLI@2
   displayName: 'Submit Azure ML training job'
@@ -136,7 +138,7 @@ steps:
       from pathlib import Path
 
       from azure.ai.ml import MLClient, command
-      from azure.ai.ml.entities import Environment
+      from azure.ai.ml.entities import Environment, Output
       from azure.identity import AzureCliCredential
 
       subscription_id = os.environ["SUBSCRIPTION_ID"]
@@ -145,18 +147,24 @@ steps:
       compute_name = os.environ["COMPUTE_NAME"]
       experiment_name = os.environ["EXPERIMENT_NAME"]
       training_script = os.environ["TRAINING_SCRIPT"]
+      data_name = os.environ["DATA_NAME"]
+      data_version = os.environ["DATA_VERSION"]
 
+      # Validate training script
       if not os.path.isfile(training_script):
           raise FileNotFoundError(
               f"Training script not found: {training_script}"
           )
 
+      # Connect to Azure ML workspace
       ml_client = MLClient(
           AzureCliCredential(),
           subscription_id,
           resource_group,
           workspace_name
       )
+
+      print("Connected to Azure ML workspace.")
 
       # Define training dependencies inline
       conda_dependencies = """
@@ -171,9 +179,6 @@ steps:
             - pandas
             - scipy
             - scikit-learn
-            - seaborn
-            - matplotlib
-            - joblib
       """
 
       # Create temporary Conda YAML file
@@ -183,7 +188,7 @@ steps:
 
           training_environment = Environment(
               name="diabetes-training-env",
-              version="1",
+              version="2",
               image="mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest",
               conda_file=str(conda_file_path)
           )
@@ -194,22 +199,43 @@ steps:
 
       print("Training environment registered successfully.")
 
+      # Construct Azure ML input/output placeholders at runtime
+      training_data_placeholder = "$" + "{{inputs.training_data}}"
+      model_output_placeholder = "$" + "{{outputs.model_output}}"
+
       # Define Azure ML training job
       training_job = command(
           code=".",
-          command=f"python {training_script}",
-          environment="azureml:diabetes-training-env:1",
+          command=(
+              f'python "{training_script}" '
+              f'--training-data "{training_data_placeholder}" '
+              f'--output-dir "{model_output_placeholder}"'
+          ),
+          inputs={
+              "training_data": {
+                  "type": "uri_folder",
+                  "path": f"azureml:{data_name}:{data_version}"
+              }
+          },
+          outputs={
+              "model_output": Output(type="uri_folder")
+          },
+          environment="azureml:diabetes-training-env:2",
           compute=compute_name,
           experiment_name=experiment_name,
           display_name="azure-devops-training"
       )
 
-      # Submit and monitor training job
+      # Submit training job
       submitted_job = ml_client.jobs.create_or_update(training_job)
 
       print(f"Submitted Azure ML job: {submitted_job.name}")
 
+      # Stream training logs
       ml_client.jobs.stream(submitted_job.name)
+
+      print("Azure ML training job completed.")
+
       PY
 
   env:
@@ -218,6 +244,11 @@ steps:
     COMPUTE_NAME: $(computeClusterName)
     EXPERIMENT_NAME: $(experimentName)
     TRAINING_SCRIPT: $(trainingScript)
+    DATA_NAME: $(dataName)
+    DATA_VERSION: $(dataVersion)
+
+
+
 
 
 # 9. Publish pipeline artifacts
