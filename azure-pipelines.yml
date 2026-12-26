@@ -24,7 +24,7 @@ variables:
 
   # Training
   experimentName: 'mlops-experiment'
-  trainingScript: 'REPLACE_WITH_ACTUAL_TRAINING_SCRIPT'
+  trainingScript: 'training/train_diabetes.py'
 
   # Repository folders
   testFolder: 'tests'
@@ -44,12 +44,10 @@ steps:
 
 # 3. Install project dependencies
 - script: |
-    python -m pip install --upgrade pip
-    if [ -f requirements.txt ]; then
-      pip install -r requirements.txt
-    fi
-    pip install pytest azure-ai-ml azure-identity
-  displayName: 'Install Python dependencies'
+    - script: |
+    chmod +x setup/install_requirements.sh
+    bash setup/install_requirements.sh
+  displayName: 'Install project dependencies'
 
 # 4. Run unit tests
 - script: |
