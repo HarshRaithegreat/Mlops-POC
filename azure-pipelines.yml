@@ -121,7 +121,46 @@ steps:
       fi
 
 
+# Verify Azure ML data asset
+- task: AzureCLI@2
+  displayName: 'Verify Azure ML data asset'
+  inputs:
+    azureSubscription: '$(azureServiceConnection)'
+    scriptType: bash
+    scriptLocation: inlineScript
+    inlineScript: |
+      az ml data show \
+        --name "$(dataName)" \
+        --version "$(Build.BuildId)" \
+        --resource-group "$(resourceGroup)" \
+        --workspace-name "$(workspaceName)" \
+        --output json
 
+
+# Register training data in Azure ML
+- task: AzureCLI@2
+  displayName: 'Register Azure ML training data'
+  inputs:
+    azureSubscription: '$(azureServiceConnection)'
+    scriptType: bash
+    scriptLocation: inlineScript
+    inlineScript: |
+      set -e
+
+      if [ ! -f "$(Build.SourcesDirectory)/data/diabetes.csv" ]; then
+        echo "diabetes.csv not found in data directory"
+        exit 1
+      fi
+
+      az ml data create \
+        --name "$(dataName)" \
+        --version "$(Build.BuildId)" \
+        --type uri_folder \
+        --path "$(Build.SourcesDirectory)/data" \
+        --resource-group "$(resourceGroup)" \
+        --workspace-name "$(workspaceName)"
+
+      echo "Training data registered successfully."
 # 8. Submit training job using Azure ML SDK v2
 - task: AzureCLI@2
   displayName: 'Submit Azure ML training job'
