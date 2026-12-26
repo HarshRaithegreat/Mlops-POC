@@ -1,5 +1,5 @@
 trigger:
-  - master
+  - none
 
 pool:
   vmImage: ubuntu-latest
@@ -231,6 +231,8 @@ steps:
       print(f"Submitted Azure ML job: {submitted_job.name}")
 
       ml_client.jobs.stream(submitted_job.name)
+      open("job_name.txt", "w").write(submitted_job.name)
+
       print("Azure ML training job completed.")
       PY
   env:
