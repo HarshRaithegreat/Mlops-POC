@@ -1,4 +1,3 @@
-
 trigger:
   - master
 
@@ -22,9 +21,11 @@ variables:
   computeMaxNodes: '3'
   computeIdleSeconds: '300'
 
-  # Training
+  # Data and training
+  dataName: 'diabetes-data'
   experimentName: 'mlops-experiment'
   trainingScript: 'training/train_diabetes.py'
+  condaFile: 'training/conda.yml'
 
   # Repository folders
   testFolder: 'tests'
@@ -42,9 +43,9 @@ steps:
     versionSpec: '$(pythonVersion)'
     addToPath: true
 
-# 3. Install project dependencies
-# 3. Install Python Requirements
+# 3. Install Python requirements on the pipeline agent
 - bash: |
+    set -e
     python -m pip install --upgrade pip
 
     python -m pip install \
@@ -55,13 +56,12 @@ steps:
       pandas==2.1.4 \
       pytest==7.4.4 \
       pytest-cov==4.1.0 \
+      matplotlib \
       azure-ai-ml \
       azure-identity
-      matplotlib
-    python -c "import azure.ai.ml; print('Azure ML SDK:', azure.ai.ml.__version__)"
-    python -c "from azure.ai.ml import Output; print('Output import successful')"
-  displayName: 'Install Python Requirements'
 
+    python -c "import azure.ai.ml; print('Azure ML SDK:', azure.ai.ml.__version__)"
+  displayName: 'Install Python Requirements'
 
 # 4. Run unit tests
 - script: |
@@ -79,7 +79,7 @@ steps:
     testResultsFiles: 'test-results/test-results.xml'
     failTaskOnFailedTests: false
 
-# 6. Connect to Azure and install ML CLI extension
+# 6. Configure Azure ML CLI
 - task: AzureCLI@2
   displayName: 'Configure Azure ML CLI'
   inputs:
@@ -87,6 +87,7 @@ steps:
     scriptType: bash
     scriptLocation: inlineScript
     inlineScript: |
+      set -e
       az extension add --name ml --upgrade
       az account show
 
@@ -94,9 +95,7 @@ steps:
         --name "$(workspaceName)" \
         --resource-group "$(resourceGroup)"
 
-# 7. Create compute cluster if it does not exist
-
-# 7. Configure Azure ML compute
+# 7. Create the compute cluster if it does not exist
 - task: AzureCLI@2
   displayName: 'Configure Azure ML compute'
   inputs:
@@ -104,6 +103,7 @@ steps:
     scriptType: bash
     scriptLocation: inlineScript
     inlineScript: |
+      set -e
       if ! az ml compute show \
         --name "$(computeClusterName)" \
         --resource-group "$(resourceGroup)" \
@@ -121,12 +121,7 @@ steps:
           --workspace-name "$(workspaceName)"
       fi
 
-
-
-
-
-
-# 8. Register and verify training data in Azure ML
+# 8. Register and verify training data
 - task: AzureCLI@2
   displayName: 'Register and verify Azure ML training data'
   inputs:
@@ -136,69 +131,38 @@ steps:
     inlineScript: |
       set -e
 
-      # Define dataset details
       DATA_PATH="$(Build.SourcesDirectory)/data"
-      DATA_NAME="$(dataName)"
-      DATA_VERSION="$(Build.BuildId)"
 
-      echo "======================================"
-      echo "Azure ML Data Registration"
-      echo "======================================"
-
-      echo "Data name: $DATA_NAME"
-      echo "Data version: $DATA_VERSION"
-      echo "Data path: $DATA_PATH"
-
-      # Validate dataset directory
-      if [ ! -d "$DATA_PATH" ]; then
-        echo "ERROR: Data directory does not exist."
-        exit 1
-      fi
-
-      # Validate diabetes CSV
       if [ ! -f "$DATA_PATH/diabetes.csv" ]; then
-        echo "ERROR: diabetes.csv not found."
-        echo "Expected location: $DATA_PATH/diabetes.csv"
+        echo "ERROR: diabetes.csv not found at $DATA_PATH/diabetes.csv"
         exit 1
       fi
 
-      echo "Dataset validation successful."
-
-      # Register dataset as Azure ML URI_FOLDER data asset
-      echo "Registering data asset..."
-
-      az ml data create \
-        --name "$DATA_NAME" \
-        --version "$DATA_VERSION" \
-        --type uri_folder \
-        --path "$DATA_PATH" \
+      # A new version per build; skip if this build already registered it
+      if ! az ml data show \
+        --name "$(dataName)" \
+        --version "$(Build.BuildId)" \
         --resource-group "$(resourceGroup)" \
         --workspace-name "$(workspaceName)" \
-        --output json
+        >/dev/null 2>&1; then
 
-      echo "Data asset registration completed."
-
-      # Verify registered data asset
-      echo "Verifying registered data asset..."
+        az ml data create \
+          --name "$(dataName)" \
+          --version "$(Build.BuildId)" \
+          --type uri_folder \
+          --path "$DATA_PATH" \
+          --resource-group "$(resourceGroup)" \
+          --workspace-name "$(workspaceName)"
+      fi
 
       az ml data show \
-        --name "$DATA_NAME" \
-        --version "$DATA_VERSION" \
+        --name "$(dataName)" \
+        --version "$(Build.BuildId)" \
         --resource-group "$(resourceGroup)" \
         --workspace-name "$(workspaceName)" \
         --output json
 
-      echo "======================================"
-      echo "Azure ML Data Asset Ready"
-      echo "======================================"
-
-      echo "Asset name: $DATA_NAME"
-      echo "Asset version: $DATA_VERSION"
-
-
-
-      echo "Training data registered successfully."
-# 8. Submit training job using Azure ML SDK v2
+# 9. Submit the training job using Azure ML SDK v2
 - task: AzureCLI@2
   displayName: 'Submit Azure ML training job'
   inputs:
@@ -212,127 +176,77 @@ steps:
 
       python - <<'PY'
       import os
-      import tempfile
-      from pathlib import Path
 
-      from azure.ai.ml import MLClient, command, Output
+      from azure.ai.ml import MLClient, command, Input, Output
       from azure.ai.ml.entities import Environment
       from azure.identity import AzureCliCredential
 
-      subscription_id = os.environ["SUBSCRIPTION_ID"]
-      resource_group = os.environ["RESOURCE_GROUP"]
-      workspace_name = os.environ["WORKSPACE_NAME"]
-      compute_name = os.environ["COMPUTE_NAME"]
-      experiment_name = os.environ["EXPERIMENT_NAME"]
       training_script = os.environ["TRAINING_SCRIPT"]
+      conda_file = os.environ["CONDA_FILE"]
       data_name = os.environ["DATA_NAME"]
       data_version = os.environ["DATA_VERSION"]
 
-      # Validate training script
-      if not os.path.isfile(training_script):
-          raise FileNotFoundError(
-              f"Training script not found: {training_script}"
-          )
+      for path in (training_script, conda_file):
+          if not os.path.isfile(path):
+              raise FileNotFoundError(f"File not found: {path}")
 
-      # Connect to Azure ML workspace
       ml_client = MLClient(
           AzureCliCredential(),
-          subscription_id,
-          resource_group,
-          workspace_name
+          os.environ["SUBSCRIPTION_ID"],
+          os.environ["RESOURCE_GROUP"],
+          os.environ["WORKSPACE_NAME"],
       )
 
-      print("Connected to Azure ML workspace.")
+      # Anonymous environment: rebuilt only when its definition changes
+      training_environment = Environment(
+          image="mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest",
+          conda_file=conda_file,
+      )
 
-      # Define training dependencies inline
-      conda_dependencies = """
-      name: diabetes-training-env
-      channels:
-        - conda-forge
-      dependencies:
-        - python=3.10
-        - pip
-        - pip:
-            - numpy
-            - pandas
-            - scipy
-            - scikit-learn
-      """
+      # Built this way so Azure DevOps does not treat it as an expression
+      training_data = "$" + "{{inputs.training_data}}"
+      model_output = "$" + "{{outputs.model_output}}"
 
-      # Create temporary Conda YAML file
-      with tempfile.TemporaryDirectory() as temp_dir:
-          conda_file_path = Path(temp_dir) / "conda.yml"
-          conda_file_path.write_text(conda_dependencies)
-
-          training_environment = Environment(
-              name="diabetes-training-env",
-              version="3",
-              image="mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest",
-              conda_file=str(conda_file_path)
-          )
-
-          ml_client.environments.create_or_update(
-              training_environment
-          )
-
-      print("Training environment registered successfully.")
-
-      # Construct Azure ML input/output placeholders at runtime
-      training_data_placeholder = "$" + "{{inputs.training_data}}"
-      model_output_placeholder = "$" + "{{outputs.model_output}}"
-
-      # Define Azure ML training job
       training_job = command(
           code=".",
           command=(
               f'python "{training_script}" '
-              f'--training-data "{training_data_placeholder}" '
-              f'--output-dir "{model_output_placeholder}"'
+              f'--training-data "{training_data}" '
+              f'--output-dir "{model_output}"'
           ),
           inputs={
-              "training_data": {
-                  "type": "uri_folder",
-                  "path": f"azureml:{data_name}:{data_version}"
-              }
+              "training_data": Input(
+                  type="uri_folder",
+                  path=f"azureml:{data_name}:{data_version}",
+              )
           },
-          outputs={
-              "model_output": Output(type="uri_folder")
-          },
-          environment="azureml:diabetes-training-env:2",
-          compute=compute_name,
-          experiment_name=experiment_name,
-          display_name="azure-devops-training"
+          outputs={"model_output": Output(type="uri_folder")},
+          environment=training_environment,
+          compute=os.environ["COMPUTE_NAME"],
+          experiment_name=os.environ["EXPERIMENT_NAME"],
+          display_name="azure-devops-training",
       )
 
-      # Submit training job
       submitted_job = ml_client.jobs.create_or_update(training_job)
-
       print(f"Submitted Azure ML job: {submitted_job.name}")
 
-      # Stream training logs
       ml_client.jobs.stream(submitted_job.name)
-
       print("Azure ML training job completed.")
-
       PY
-
   env:
     RESOURCE_GROUP: $(resourceGroup)
     WORKSPACE_NAME: $(workspaceName)
     COMPUTE_NAME: $(computeClusterName)
     EXPERIMENT_NAME: $(experimentName)
     TRAINING_SCRIPT: $(trainingScript)
+    CONDA_FILE: $(condaFile)
     DATA_NAME: $(dataName)
     DATA_VERSION: $(Build.BuildId)
 
-
-
-
-
-# 9. Publish pipeline artifacts
+# 10. Publish pipeline artifacts
 - task: PublishPipelineArtifact@1
   displayName: 'Publish build artifacts'
   inputs:
     targetPath: '$(Build.SourcesDirectory)'
-    artifact: 'drop'
+    artifact: '$(artifactName)'
     publishLocation: 'pipeline'
