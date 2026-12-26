@@ -245,7 +245,7 @@ steps:
     EXPERIMENT_NAME: $(experimentName)
     TRAINING_SCRIPT: $(trainingScript)
     DATA_NAME: $(dataName)
-    DATA_VERSION: $(dataVersion)
+    DATA_VERSION: $(Build.BuildId)
 
 
 
