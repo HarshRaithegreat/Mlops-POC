@@ -58,6 +58,7 @@ steps:
       pytest-cov==4.1.0 \
       matplotlib \
       azure-ai-ml \
+      mlflow<3 \
       azure-identity
 
     python -c "import azure.ai.ml; print('Azure ML SDK:', azure.ai.ml.__version__)"
