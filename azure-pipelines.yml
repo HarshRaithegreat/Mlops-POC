@@ -124,9 +124,12 @@ steps:
     scriptType: bash
     scriptLocation: inlineScript
     inlineScript: |
+      export SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+
       python - <<'PY'
       import os
       from azure.ai.ml import MLClient, command
+      from azure.ai.ml.entities import Environment
       from azure.identity import AzureCliCredential
 
       subscription_id = os.environ["SUBSCRIPTION_ID"]
@@ -136,11 +139,10 @@ steps:
       experiment_name = os.environ["EXPERIMENT_NAME"]
       training_script = os.environ["TRAINING_SCRIPT"]
 
-      if training_script == "REPLACE_WITH_ACTUAL_TRAINING_SCRIPT":
-          raise ValueError("Set trainingScript to the actual repository training script.")
-
       if not os.path.isfile(training_script):
-          raise FileNotFoundError(training_script)
+          raise FileNotFoundError(
+              f"Training script not found: {training_script}"
+          )
 
       ml_client = MLClient(
           AzureCliCredential(),
@@ -149,21 +151,55 @@ steps:
           workspace_name
       )
 
+      # Define training dependencies inline
+      conda_dependencies = """
+      name: diabetes-training-env
+      channels:
+        - conda-forge
+      dependencies:
+        - python=3.10
+        - pip
+        - pip:
+            - numpy
+            - pandas
+            - scipy
+            - scikit-learn
+            - seaborn
+            - matplotlib
+            - joblib
+      """
+
+      # Create or update Azure ML environment
+      training_environment = Environment(
+          name="diabetes-training-env",
+          version="1",
+          image="mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:latest",
+          conda_file=conda_dependencies
+      )
+
+      ml_client.environments.create_or_update(training_environment)
+
+      print("Training environment registered successfully.")
+
+      # Define Azure ML training job
       training_job = command(
           code=".",
           command=f"python {training_script}",
-          environment="azureml://registries/azureml/environments/sklearn-1.5/labels/latest",
+          environment="azureml:diabetes-training-env:1",
           compute=compute_name,
           experiment_name=experiment_name,
           display_name="azure-devops-training"
       )
 
+      # Submit and monitor training job
       submitted_job = ml_client.jobs.create_or_update(training_job)
+
       print(f"Submitted Azure ML job: {submitted_job.name}")
+
       ml_client.jobs.stream(submitted_job.name)
       PY
+
   env:
-    SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
     RESOURCE_GROUP: $(resourceGroup)
     WORKSPACE_NAME: $(workspaceName)
     COMPUTE_NAME: $(computeClusterName)
