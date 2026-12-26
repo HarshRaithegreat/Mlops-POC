@@ -137,8 +137,8 @@ steps:
       import tempfile
       from pathlib import Path
 
-      from azure.ai.ml import MLClient, command
-      from azure.ai.ml.entities import Environment, Output
+      from azure.ai.ml import MLClient, command, Output
+      from azure.ai.ml.entities import Environment
       from azure.identity import AzureCliCredential
 
       subscription_id = os.environ["SUBSCRIPTION_ID"]
