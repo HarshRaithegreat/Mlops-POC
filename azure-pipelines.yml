@@ -24,7 +24,7 @@ variables:
   # Data and training
   dataName: 'diabetes-data'
   experimentName: 'mlops-experiment'
-  trainingScript: 'training/train_diabities_v2.py'
+  trainingScript: 'training/train_diabetes_v3_mlflow.py'
   condaFile: 'training/conda.yml'
 
   # Repository folders
