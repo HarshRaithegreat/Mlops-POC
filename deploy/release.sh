@@ -20,11 +20,18 @@ if ! az ml online-endpoint show --name "$ENDPOINT" "${SCOPE[@]}" >/dev/null 2>&1
   az ml online-endpoint create --name "$ENDPOINT" --auth-mode key "${SCOPE[@]}"
 fi
 
-# 3. Deploy the model
+# 3. Remove a failed deployment left by an earlier run
+STATE="$(az ml online-deployment show --name blue --endpoint-name "$ENDPOINT" "${SCOPE[@]}" \
+  --query provisioning_state -o tsv 2>/dev/null || true)"
+if [ "$STATE" = "Failed" ]; then
+  az ml online-deployment delete --name blue --endpoint-name "$ENDPOINT" --yes "${SCOPE[@]}"
+fi
+
+# 4. Deploy the model
 az ml online-deployment create --file "$DROP/deploy/deployment.yml" \
   --set endpoint_name="$ENDPOINT" model="azureml:diabetes-model:$BUILD_ID" \
   --all-traffic "${SCOPE[@]}"
 
-# 4. Smoke test
+# 5. Smoke test
 az ml online-endpoint invoke --name "$ENDPOINT" \
   --request-file "$DROP/deploy/sample.json" "${SCOPE[@]}"
