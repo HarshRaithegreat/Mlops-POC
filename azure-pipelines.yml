@@ -122,42 +122,6 @@ steps:
 
 
 
-# Verify Azure ML data asset
-- task: AzureCLI@2
-  displayName: 'Diagnose Azure ML data asset'
-  inputs:
-    azureSubscription: '$(azureServiceConnection)'
-    scriptType: bash
-    scriptLocation: inlineScript
-    inlineScript: |
-      set -e
-
-      DATA_NAME="$(dataName)"
-      DATA_VERSION="$(Build.BuildId)"
-
-      echo "Checking Azure subscription..."
-      az account show --query "{subscription:id,tenant:tenantId}" -o json
-
-      echo "Checking workspace..."
-      az ml workspace show \
-        --name "$(workspaceName)" \
-        --resource-group "$(resourceGroup)" \
-        --output table
-
-      echo "Checking registered data assets..."
-      az ml data list \
-        --resource-group "$(resourceGroup)" \
-        --workspace-name "$(workspaceName)" \
-        --output table
-
-      echo "Checking specific data asset..."
-      az ml data show \
-        --name "$DATA_NAME" \
-        --version "$DATA_VERSION" \
-        --resource-group "$(resourceGroup)" \
-        --workspace-name "$(workspaceName)" \
-        --output json
-
 
 
 
