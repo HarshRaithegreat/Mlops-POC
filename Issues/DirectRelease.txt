@@ -1,0 +1,4 @@
+DEPLOY="$(System.DefaultWorkingDirectory)/ci/drop/deploy"
+sed -i 's/\r$//' "$DEPLOY/release.sh"
+sed -i 's/Standard_DS3_v2/Standard_DS2_v2/' "$DEPLOY/deployment.yml"
+bash "$DEPLOY/release.sh" mlops-rg mlops-diabetes-ws diabetes-ep-7351 $(Build.BuildId)
